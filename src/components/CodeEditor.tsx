@@ -15,23 +15,23 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() }
 monaco.editor.defineTheme('php-studio', {
   base: 'vs-dark', inherit: true,
   rules: [
-    { token: 'comment', foreground: '778398', fontStyle: 'italic' },
-    { token: 'keyword', foreground: 'BCAAF5' },
-    { token: 'variable', foreground: 'ACCEF2' },
-    { token: 'string', foreground: 'A5CB9A' },
-    { token: 'number', foreground: 'E6B68D' },
-    { token: 'metatag', foreground: 'C5AEFF' },
-    { token: 'operator', foreground: 'AFB8D0' },
+    { token: 'comment', foreground: '7B776F', fontStyle: 'italic' },
+    { token: 'keyword', foreground: 'E87D8A' },
+    { token: 'variable', foreground: '7FD1C2' },
+    { token: 'string', foreground: 'A7D08C' },
+    { token: 'number', foreground: 'F0A35E' },
+    { token: 'metatag', foreground: 'B9A88A' },
+    { token: 'operator', foreground: 'D9A766' },
   ],
   colors: {
-    'editor.background': '#14171D', 'editor.foreground': '#E8EAF0',
-    'editorLineNumber.foreground': '#757E91', 'editorLineNumber.activeForeground': '#D7CAFF',
-    'editor.lineHighlightBackground': '#1C202A', 'editor.lineHighlightBorder': '#00000000',
-    'editor.selectionBackground': '#494068', 'editor.inactiveSelectionBackground': '#322D45',
-    'editorCursor.foreground': '#C2AEFA', 'editorIndentGuide.background1': '#2B3040',
-    'editorIndentGuide.activeBackground1': '#474155', 'editorError.foreground': '#F87171',
-    'editorWarning.foreground': '#FBBF24', 'editorWidget.background': '#20242E',
-    'editorWidget.border': '#2D3240', 'editorHoverWidget.background': '#20242E',
+    'editor.background': '#1A1A19', 'editor.foreground': '#EBE6DC',
+    'editorLineNumber.foreground': '#6E6A63', 'editorLineNumber.activeForeground': '#D9A766',
+    'editor.lineHighlightBackground': '#232321', 'editor.lineHighlightBorder': '#00000000',
+    'editor.selectionBackground': '#4A3C28', 'editor.inactiveSelectionBackground': '#33291D',
+    'editorCursor.foreground': '#D9A766', 'editorIndentGuide.background1': '#2B2B28',
+    'editorIndentGuide.activeBackground1': '#4A3C28', 'editorError.foreground': '#F87171',
+    'editorWarning.foreground': '#FBBF24', 'editorWidget.background': '#232321',
+    'editorWidget.border': '#2B2B28', 'editorHoverWidget.background': '#232321',
   },
 })
 monaco.languages.registerCompletionItemProvider('php', {
@@ -73,7 +73,7 @@ export function CodeEditor(props: Props) {
     const instance = monaco.editor.create(host.current!, {
       value: current.current.source, language: 'php', theme: 'php-studio', ariaLabel: 'Editor PHP',
       automaticLayout: true, minimap: { enabled: false }, fontSize: current.current.fontSize,
-      fontFamily: '"JetBrains Mono", "Cascadia Mono", Consolas, monospace',
+      fontFamily: '"IBM Plex Mono", "Cascadia Mono", Consolas, monospace',
       lineHeight: 24, padding: { top: 12, bottom: 12 }, scrollBeyondLastLine: false,
       tabSize: 4, insertSpaces: true, detectIndentation: false, contextmenu: false,
       renderLineHighlight: 'all', smoothScrolling: false, folding: false, glyphMargin: false,
@@ -83,6 +83,7 @@ export function CodeEditor(props: Props) {
       scrollbar: { verticalScrollbarSize: 9, horizontalScrollbarSize: 9 },
     })
     editor.current = instance
+    void document.fonts.ready.then(() => monaco.editor.remeasureFonts())
     const change = instance.onDidChangeModelContent(() => current.current.onChange(instance.getValue()))
     const cursor = instance.onDidChangeCursorPosition(({ position }) => current.current.onCursor(position.lineNumber, position.column))
     current.current.actions.current = {

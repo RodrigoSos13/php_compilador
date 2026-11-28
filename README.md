@@ -43,7 +43,6 @@ O explorador também inclui exemplos com erros léxicos, sintáticos e semântic
 | Analisar | Ctrl + Shift + Enter |
 | Baixar arquivo | Ctrl + S |
 | Abrir arquivo local | Ctrl + O |
-| Novo arquivo | Ctrl + N |
 | Pesquisar e substituir | Ctrl + F |
 | Alternar painel inferior | Ctrl + J |
 

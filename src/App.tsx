@@ -1,26 +1,37 @@
+import { EditorTabs } from './components/EditorTabs'
+import { PipelineStepper, type Step, type StepStatus } from './components/PipelineStepper'
+import { TokenOverview } from './components/TokenOverview'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowDownToLine, Braces, Check, ChevronRight, CircleAlert, CodeXml, Copy,
-  Database, FileCode2, FilePlus2, Files, FolderOpen, GitBranch, ListTree,
-  PanelBottomClose, PanelBottomOpen, Play, ScanLine, Settings2, Square, Terminal, Trash2, TriangleAlert, Workflow, X,
+  Database, FileCode2, Files, FolderOpen, GitBranch, ListTree, PanelBottomClose,
+  PanelBottomOpen, Play, ScanLine, Search, Settings2, Square, Terminal, Trash2,
+  TriangleAlert, Workflow, X,
 } from 'lucide-react'
+import { SiPhp } from 'react-icons/si'
+import { FileTree } from './components/FileTree'
+import { SearchPanel } from './components/SearchPanel'
+import { StageDetail, type DetailTab } from './components/StageDetail'
 import { CodeEditor, type EditorActions } from './components/CodeEditor'
 import { Analysis, type AnalysisTab } from './components/Analysis'
 import { ResizeHandle } from './components/ResizeHandle'
 import { examples, reportExample } from './examples'
 import { sourceLimit, type Compilation } from './compiler/compiler'
-import type { Diagnostic } from './compiler/diagnostics'
+import type { Diagnostic, Span } from './compiler/diagnostics'
+import { useWorkspace, type FileEntry } from './workspace'
 
 type Tab = 'Terminal' | AnalysisTab
 const tabs: Tab[] = ['Terminal', 'Problemas', 'Tokens', 'Árvore sintática', 'Tabela de símbolos', 'Código intermediário']
 const activities = [
-  { name: 'Explorador', icon: Files },
-  { name: 'Análise léxica', icon: ListTree, tab: 'Tokens' },
-  { name: 'Análise sintática', icon: Workflow, tab: 'Árvore sintática' },
-  { name: 'Análise semântica', icon: Database, tab: 'Tabela de símbolos' },
-  { name: 'Código intermediário', icon: Braces, tab: 'Código intermediário' },
-  { name: 'Configurações', icon: Settings2 },
+  { name: 'Explorador', icon: Files, panel: 'explorer' },
+  { name: 'Pesquisar', icon: Search, panel: 'search' },
+  { name: 'Análise léxica', icon: ListTree, detail: 'Tokens' },
+  { name: 'Análise sintática', icon: Workflow, detail: 'Árvore sintática' },
+  { name: 'Análise semântica', icon: Database, detail: 'Tabela de símbolos' },
+  { name: 'Código intermediário', icon: Braces, detail: 'Código intermediário' },
+  { name: 'Configurações', icon: Settings2, panel: 'settings' },
 ] as const
+const sidebarTitle = { explorer: 'Explorador', search: 'Pesquisar', settings: 'Configurações' }
 const storageKey = 'php-studio.v1'
 const fileName = (name: string) => name.trim().replace(/[\\/]/g, '_').replace(/\.php$/i, '') + '.php'
 const normalizeSource = (source: string) => source.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '')
@@ -51,13 +62,17 @@ export default function App() {
   const [document, setDocument] = useState(restore)
   const [documentId, setDocumentId] = useState(0)
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
-  const [sidebar, setSidebar] = useState<'explorer' | 'settings' | null>(() => isCompact() ? null : 'explorer')
+  const [sidebar, setSidebar] = useState<'explorer' | 'search' | 'settings' | null>(() => isCompact() ? null : 'explorer')
+  const [detail, setDetail] = useState<DetailTab | null>(null)
   const [sideWidth, setSideWidth] = useState(244), [panelHeight, setPanelHeight] = useState(244)
+  const [examplesHeight, setExamplesHeight] = useState(240)
+  const [examplesOpen, setExamplesOpen] = useState(true)
   const [panelOpen, setPanelOpen] = useState(true), [tab, setTab] = useState<Tab>('Terminal')
   const [result, setResult] = useState<Compilation | null>(null)
   const [internal, setInternal] = useState<Diagnostic | null>(null)
   const [status, setStatus] = useState('Pronto')
   const [busy, setBusy] = useState(false)
+  const [elapsed, setElapsed] = useState<number | null>(null)
   const [storageOk, setStorageOk] = useState(true)
   const [logs, setLogs] = useState<Log[]>([])
   const [notice, setNotice] = useState('')
@@ -74,6 +89,25 @@ export default function App() {
   const errors = diagnostics.filter(item => item.severity === 'erro').length
   const warnings = diagnostics.length - errors
 
+  function openInEditor(file: FileEntry) {
+    stop('Execução interrompida porque o arquivo foi trocado.')
+    setDocument(previous => ({
+      ...previous, source: file.content, baseline: file.baseline, name: file.name, activeExample: '',
+    }))
+    fileRequest.current++
+    if (isCompact()) setSidebar(null)
+    setDocumentId(value => value + 1)
+    setResult(null); setInternal(null); setLogs([]); setStatus('Pronto'); setCursor({ line: 1, column: 1 })
+  }
+  const ws = useWorkspace(document, {
+    load: openInEditor,
+    renameActive: name => setDocument(previous => ({ ...previous, name })),
+  })
+  function goTo(id: string, span: Span) {
+    ws.open(id)
+    window.setTimeout(() => editor.current?.reveal(span), 40)
+  }
+
   useEffect(() => {
     try { localStorage.setItem(storageKey, JSON.stringify(document)); setStorageOk(true) }
     catch { setStorageOk(false) }
@@ -87,11 +121,17 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [notice])
   useEffect(() => {
+    if (!detail) return
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setDetail(null) }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [detail])
+  useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if ((!event.ctrlKey && !event.metaKey) || event.altKey) return
       const key = event.key.toLowerCase()
-      const action = actionKeys.current[key === 'enter' && event.shiftKey ? 'analyze' : key]
-      if (action && (!event.shiftKey || key === 'enter')) { event.preventDefault(); action() }
+      const action = actionKeys.current[key === 'enter' && event.shiftKey ? 'analyze' : key === 'f' && event.shiftKey ? 'search' : key]
+      if (action && (!event.shiftKey || key === 'enter' || key === 'f')) { event.preventDefault(); action() }
     }
     window.addEventListener('keydown', shortcut, true)
     return () => { window.removeEventListener('keydown', shortcut, true); release() }
@@ -115,10 +155,11 @@ export default function App() {
   function show(next: Tab) { setTab(next); setPanelOpen(true) }
 
   function analyze(run: boolean) {
-    if (task.current) return
+    if (task.current || ws.openIds.length === 0) return
     setResult(null); setInternal(null); setBusy(true)
     setStatus(run ? 'Executando' : 'Analisando')
     show('Terminal')
+    if (run) setDetail(null)
     setLogs([{ tone: 'meta', text: `[Compilador] Iniciando análise de ${document.name}…\n` }])
     function internalFailure(message: string) {
       release(); setBusy(false); setStatus('Falha')
@@ -127,6 +168,7 @@ export default function App() {
       show('Problemas')
     }
     try {
+      const started = performance.now()
       const worker = new Worker(new URL('./workers/compiler.worker.ts', import.meta.url), { type: 'module' })
       const watchdog = window.setTimeout(() => internalFailure('O compilador excedeu o tempo máximo de resposta.'), 5000)
       task.current = { worker, watchdog }
@@ -135,6 +177,7 @@ export default function App() {
         if (!data.result) { internalFailure(data.error ?? 'Resposta inválida do compilador.'); return }
         release(); setBusy(false)
         const compiled = data.result
+        setElapsed(Math.round(performance.now() - started))
         setResult(compiled)
         const entries: Log[] = compiled.stages.map(stage => ({ tone: 'ok', text: `[OK] ${stage}\n` }))
         const execution = compiled.runtime
@@ -185,7 +228,6 @@ export default function App() {
     setDocumentId(value => value + 1)
     setResult(null); setInternal(null); setLogs([]); setStatus('Pronto'); setCursor({ line: 1, column: 1 })
   }
-  function newFile() { replace('main.php', '<?php\n\n') }
   async function openFile(file?: File) {
     if (!file) return
     const request = ++fileRequest.current
@@ -195,7 +237,8 @@ export default function App() {
       const source = normalizeSource(await file.text())
       if (request !== fileRequest.current) return
       if (source.length > sourceLimit) { setNotice('O arquivo excede o limite de código-fonte.'); return }
-      replace(fileName(file.name), source)
+      const message = ws.create('file', null, fileName(file.name), source)
+      if (message) setNotice(message)
     } catch { setNotice('Não foi possível ler o arquivo.') }
   }
   function save() {
@@ -214,22 +257,37 @@ export default function App() {
     } catch { setNotice('Não foi possível copiar automaticamente. Selecione o texto no terminal.') }
   }
   actionKeys.current = {
-    enter: () => analyze(true), analyze: () => analyze(false), s: save, o: openPicker, n: newFile,
+    enter: () => analyze(true), analyze: () => analyze(false), s: save, o: openPicker,
+    search: () => setSidebar('search'),
     f: () => editor.current?.find(), j: () => setPanelOpen(value => !value),
   }
 
+const done = result?.stages.length ?? 0
+const stepStatus = (i: number): StepStatus =>
+  !result ? 'idle' : i < done ? 'ok' : i === done && errors > 0 ? 'error' : 'idle'
+const stepDetail = (i: number, ok: string) =>
+  stepStatus(i) === 'ok' ? ok : stepStatus(i) === 'error' ? 'Com erros' : 'Aguardando'
+const steps: Step[] = [
+  { title: 'Léxico', tab: 'Tokens', status: stepStatus(0),
+    detail: stepStatus(0) === 'ok' ? `${(result?.tokens.length ?? 1) - 1} tokens` : stepDetail(0, '') },
+  { title: 'Sintático', tab: 'Árvore sintática', status: stepStatus(1), detail: stepDetail(1, 'Árvore válida') },
+  { title: 'Semântico', tab: 'Tabela de símbolos', status: stepStatus(2), detail: stepDetail(2, 'Sem erros') },
+  { title: 'Geração', tab: 'Código intermediário', status: stepStatus(3), detail: stepDetail(3, 'Concluída') },
+]
+
   return <div className="studio" style={{ '--sidebar-width': `${sideWidth}px`, '--panel-height': `${panelHeight}px` } as CSSProperties}>
     <header className="topbar">
-      <div className="brand"><span className="brand-mark"><CodeXml size={21} strokeWidth={2.1} /></span><strong>PHP Studio</strong></div>
+      <div className="brand"><span className="brand-mark"><SiPhp size={28} /></span>
+        <div><strong>PHP Studio</strong><small>Compiladores / UFOPA</small></div></div>
+      <span className="doc-name">{document.name}</span>
+
       <div className="top-actions">
         <button className="bar-button" onClick={openPicker} title="Abrir arquivo (Ctrl+O)" aria-label="Abrir arquivo"><FolderOpen size={16} /><span>Abrir</span></button>
         <button className="bar-button" onClick={save} title="Salvar arquivo (Ctrl+S)" aria-label="Salvar arquivo"><ArrowDownToLine size={16} /><span>Salvar</span></button>
         <span className="toolbar-divider" />
-        <button className="bar-button bordered" onClick={() => analyze(false)} disabled={busy} title="Analisar (Ctrl+Shift+Enter)" aria-label="Analisar"><ScanLine size={16} /><span>Analisar</span></button>
-        <button className="bar-button primary" onClick={() => analyze(true)} disabled={busy} title="Executar (Ctrl+Enter)" aria-label="Executar"><Play size={15} fill="currentColor" /><span>Executar</span></button>
+        <button className="bar-button bordered" onClick={() => analyze(false)} disabled={busy || ws.openIds.length === 0} title="Analisar (Ctrl+Shift+Enter)" aria-label="Analisar"><ScanLine size={16} /><span>Analisar</span></button>
+        <button className="bar-button primary" onClick={() => analyze(true)} disabled={busy || ws.openIds.length === 0} title="Executar (Ctrl+Enter)" aria-label="Executar"><Play size={15} fill="currentColor" /><span>Executar</span></button>
         {busy && <button className="bar-button stop" onClick={() => stop()} title="Interromper" aria-label="Interromper"><Square size={14} /><span>Interromper</span></button>}
-        <span className="toolbar-divider" />
-        <IconButton label="Configurações" onClick={() => setSidebar(value => value === 'settings' ? null : 'settings')}><Settings2 size={18} /></IconButton>
       </div>
       <input type="file" accept=".php,text/x-php" ref={fileInput} hidden onChange={event => {
         void openFile(event.target.files?.[0]); event.target.value = ''
@@ -238,35 +296,40 @@ export default function App() {
 
     <div className="workspace">
       <nav className="activity" aria-label="Atividades">
-        {activities.map(({ name, icon: Icon, ...item }) => {
-          const active = 'tab' in item ? panelOpen && tab === item.tab : name === 'Explorador' ? sidebar === 'explorer' : sidebar === 'settings'
-          return <button key={name} title={name} aria-label={name} aria-pressed={active} onClick={() => {
-            if ('tab' in item) show(item.tab)
-            else {
-              const next = name === 'Explorador' ? 'explorer' : 'settings'
-              setSidebar(value => value === next ? null : next)
-            }
-          }}><Icon size={21} strokeWidth={1.65} /></button>
+        {activities.map(item => {
+          const Icon = item.icon
+          const active = 'detail' in item ? detail === item.detail : detail === null && sidebar === item.panel
+          return <button key={item.name} title={item.name} aria-label={item.name} aria-pressed={active}
+            onClick={() => 'detail' in item
+  ? setDetail(value => value === item.detail ? null : item.detail)
+  : (() => {
+      const hadDetail = detail !== null
+      setDetail(null)
+      setSidebar(value => value === item.panel && !hadDetail ? null : item.panel)
+    })()}>
+            <Icon size={21} strokeWidth={1.65} />
+          </button>
         })}
       </nav>
       {sidebar && <>
         <aside className="sidebar">
-          <div className="side-heading"><h2>{sidebar === 'explorer' ? 'Explorador' : 'Configurações'}</h2>
-            {sidebar === 'explorer' && <IconButton label="Novo arquivo (Ctrl+N)" onClick={newFile}><FilePlus2 size={17} /></IconButton>}
-          </div>
-          {sidebar === 'explorer' ? <>
-            <details className="side-section" open>
-              <summary><ChevronRight size={14} />Arquivo atual</summary>
-              <button className="file-row" onClick={() => editor.current?.focus()}><FileCode2 size={16} /><span>{document.name}</span>{isDirty && <i title="Alterações locais" />}</button>
-            </details>
-            <details className="side-section examples" open>
-              <summary><ChevronRight size={14} />Exemplos</summary>
-              {examples.map(group => <div className="example-group" key={group.group}>
-                <h3>{group.group}</h3>
-                {group.items.map(example => <button key={example.name} className={document.activeExample === example.name ? 'selected' : ''}
-                  onClick={() => replace('main.php', example.code, example.name)}><CodeXml size={14} /><span>{example.name}</span></button>)}
-              </div>)}
-            </details>
+          <div className="side-heading"><h2>{sidebarTitle[sidebar]}</h2></div>
+          {sidebar === 'search' ? <SearchPanel ws={ws} onOpen={goTo} /> : sidebar === 'explorer' ? <>
+            <div className="fx-wrap"><FileTree ws={ws} /></div>
+            {examplesOpen && <ResizeHandle axis="y" value={examplesHeight} min={90}
+              max={Math.max(120, window.innerHeight - 300)} label="Redimensionar exemplos" onChange={setExamplesHeight} />}
+            <div className="side-section examples" style={examplesOpen ? { height: examplesHeight } : undefined}>
+              <button className="section-toggle" aria-expanded={examplesOpen} onClick={() => setExamplesOpen(value => !value)}>
+                <ChevronRight size={14} className={examplesOpen ? 'open' : ''} />Exemplos
+              </button>
+              {examplesOpen && <div className="examples-list">
+                {examples.map(group => <div className="example-group" key={group.group}>
+                  <h3>{group.group}</h3>
+                  {group.items.map(example => <button key={example.name} className={document.activeExample === example.name ? 'selected' : ''}
+                    onClick={() => replace(document.name, example.code, example.name)}><CodeXml size={14} /><span>{example.name}</span></button>)}
+                </div>)}
+              </div>}
+            </div>
             <div className="side-footer"><span>UFOPA</span><span>Ciência da Computação</span></div>
           </> : <div className="settings-form">
             <label htmlFor="font-size">Tamanho da fonte <strong>{document.fontSize} px</strong></label>
@@ -280,10 +343,24 @@ export default function App() {
         <ResizeHandle axis="x" value={sideWidth} min={172} max={420} label="Redimensionar barra lateral" onChange={setSideWidth} />
       </>}
       <main className="main">
-        <div className="file-tabs"><div className="file-tab"><FileCode2 size={16} /><span>{document.name}</span>{isDirty && <i title="Alterações locais" />}</div></div>
-        <div className="breadcrumbs"><span>Editor</span><ChevronRight size={13} /><FileCode2 size={13} /><span>{document.name}</span></div>
-        <CodeEditor source={document.source} documentId={documentId} fontSize={document.fontSize} wrap={document.wrap}
-          diagnostics={diagnostics} onChange={edited} onCursor={(line, column) => setCursor({ line, column })} actions={editor} />
+        {detail && <StageDetail tab={detail} result={result} diagnostics={diagnostics}
+          reveal={span => { setDetail(null); editor.current?.reveal(span) }} onClose={() => setDetail(null)} />}
+        <div className="editor-card">
+          <EditorTabs ws={ws} />
+          <div className="breadcrumbs"><span>Editor</span>
+            {document.activeExample && <><ChevronRight size={13} /><span>Exemplos</span></>}
+            <ChevronRight size={13} /><FileCode2 size={13} /><span>{document.activeExample || document.name}</span>
+          </div>
+          {ws.openIds.length > 0
+            ? <CodeEditor source={document.source} documentId={documentId} fontSize={document.fontSize} wrap={document.wrap}
+              diagnostics={diagnostics} onChange={edited} onCursor={(line, column) => setCursor({ line, column })} actions={editor} />
+            : <div className="editor-empty">
+              <SiPhp size={56} />
+              <p>Nenhum arquivo aberto</p>
+              <small>Escolha um arquivo no explorador ou crie um novo.</small>
+            </div>}
+        </div>
+        <PipelineStepper steps={steps} elapsed={result ? elapsed : null} onSelect={show} />
         {panelOpen && <ResizeHandle axis="y" value={panelHeight} min={110} max={Math.max(110, Math.floor(window.innerHeight * .67))}
           label="Redimensionar painel inferior" onChange={setPanelHeight} />}
         <section className={`bottom-panel ${panelOpen ? '' : 'collapsed'}`} aria-label="Painel inferior">
@@ -310,7 +387,10 @@ export default function App() {
                 : <div className="terminal-idle"><span className="terminal-prompt">›</span><div><strong>Terminal pronto</strong><p>Execute o programa para ver a saída aqui.</p>
                   <span className="key-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span></div></div>}
             </div>
-            : <div className="panel-content"><Analysis tab={tab} result={result} diagnostics={diagnostics} reveal={span => editor.current?.reveal(span)} /></div>)}
+            : <div className="panel-content" key={tab}>
+    {tab === 'Tokens' && result && <TokenOverview result={result} onOpen={show} />}
+    <Analysis tab={tab} result={result} diagnostics={diagnostics} reveal={span => editor.current?.reveal(span)} />
+  </div>)}
         </section>
       </main>
     </div>
